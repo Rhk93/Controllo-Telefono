@@ -21,11 +21,16 @@ jobs:
           ditto -x -k "$ZIP" build
           ls -R build | head -20
 
-      - name: Controlla e prepara l'app
+      - name: Compila l'app (Intel + Apple Silicon)
         run: |
           APP="build/Controllo Telefono.app"
-          bash -n "$APP/Contents/MacOS/ControlloTelefono"
-          chmod +x "$APP/Contents/MacOS/ControlloTelefono" "$APP/Contents/Resources/installa.command"
+          mkdir -p "$APP/Contents/MacOS"
+          for a in x86_64 arm64; do
+            swiftc -O -parse-as-library -target $a-apple-macos12.0 build/main.swift -o build/ct-$a
+          done
+          lipo -create build/ct-x86_64 build/ct-arm64 -output "$APP/Contents/MacOS/ControlloTelefono"
+          bash -n "$APP/Contents/Resources/motore.sh"
+          chmod +x "$APP/Contents/MacOS/ControlloTelefono" "$APP/Contents/Resources/"*.sh "$APP/Contents/Resources/installa.command"
           xattr -cr "$APP"
           codesign --force --deep -s - "$APP"
 
