@@ -1,0 +1,50 @@
+name: Build Controllo Telefono
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Estrai lo zip
+        run: |
+          ZIP=$(find . -maxdepth 2 -iname "ControlloTelefono*.zip" | head -1)
+          [ -z "$ZIP" ] && { echo "Zip non trovato"; exit 1; }
+          rm -rf build && mkdir build
+          ditto -x -k "$ZIP" build
+          ls -R build | head -20
+
+      - name: Controlla e prepara l'app
+        run: |
+          APP="build/Controllo Telefono.app"
+          bash -n "$APP/Contents/MacOS/ControlloTelefono"
+          chmod +x "$APP/Contents/MacOS/ControlloTelefono" "$APP/Contents/Resources/installa.command"
+          xattr -cr "$APP"
+          codesign --force --deep -s - "$APP"
+
+      - name: Crea ZIP e DMG
+        run: |
+          cd build
+          ditto -c -k --keepParent "Controllo Telefono.app" ../ControlloTelefono-mac.zip
+          mkdir dmg && cp -R "Controllo Telefono.app" dmg/ && ln -s /Applications dmg/Applicazioni
+          hdiutil create -volname "Controllo Telefono" -srcfolder dmg -ov -format UDZO ../ControlloTelefono.dmg
+
+      - name: Crea la Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Controllo Telefono v${{ github.run_number }}
+          body: |
+            App per Mac: controlla il telefono Android (Wi-Fi o cavo).
+            Scarica il DMG, trascina l'app in Applicazioni.
+            Copyright © Ignazio Paolicelli
+          files: |
+            ControlloTelefono.dmg
+            ControlloTelefono-mac.zip
