@@ -1,4 +1,4 @@
-name: Build Controllo Telefono
+name: Build Controllo Telefono (Mac + Windows)
 
 on:
   push:
@@ -8,48 +8,86 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  mac:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Estrai lo zip
         run: |
           ZIP=$(find . -maxdepth 2 -iname "ControlloTelefono*.zip" | head -1)
           [ -z "$ZIP" ] && { echo "Zip non trovato"; exit 1; }
-          rm -rf build && mkdir build
-          ditto -x -k "$ZIP" build
-          ls -R build | head -20
-
-      - name: Compila l'app (Intel + Apple Silicon)
+          rm -rf src && mkdir src && ditto -x -k "$ZIP" src
+      - name: Compila (Intel + Apple Silicon)
         run: |
-          APP="build/Controllo Telefono.app"
+          APP="src/mac/Controllo Telefono.app"
           mkdir -p "$APP/Contents/MacOS"
           for a in x86_64 arm64; do
-            swiftc -O -parse-as-library -target $a-apple-macos12.0 build/main.swift -o build/ct-$a
+            swiftc -O -parse-as-library -target $a-apple-macos12.0 src/mac/main.swift -o src/ct-$a
           done
-          lipo -create build/ct-x86_64 build/ct-arm64 -output "$APP/Contents/MacOS/ControlloTelefono"
+          lipo -create src/ct-x86_64 src/ct-arm64 -output "$APP/Contents/MacOS/ControlloTelefono"
           bash -n "$APP/Contents/Resources/motore.sh"
           chmod +x "$APP/Contents/MacOS/ControlloTelefono" "$APP/Contents/Resources/"*.sh "$APP/Contents/Resources/installa.command"
           xattr -cr "$APP"
           codesign --force --deep -s - "$APP"
-
-      - name: Crea ZIP e DMG
+      - name: Crea DMG e ZIP
         run: |
-          cd build
-          ditto -c -k --keepParent "Controllo Telefono.app" ../ControlloTelefono-mac.zip
+          cd src/mac
+          ditto -c -k --keepParent "Controllo Telefono.app" ../../ControlloTelefono-Mac.zip
           mkdir dmg && cp -R "Controllo Telefono.app" dmg/ && ln -s /Applications dmg/Applicazioni
-          hdiutil create -volname "Controllo Telefono" -srcfolder dmg -ov -format UDZO ../ControlloTelefono.dmg
+          hdiutil create -volname "Controllo Telefono" -srcfolder dmg -ov -format UDZO ../../ControlloTelefono-Mac.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: |
+            ControlloTelefono-Mac.dmg
+            ControlloTelefono-Mac.zip
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Estrai lo zip
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Recurse -Depth 1 -Filter "ControlloTelefono*.zip" | Select-Object -First 1
+          if (-not $zip) { throw "Zip non trovato" }
+          Expand-Archive $zip.FullName -DestinationPath src -Force
+      - name: Compila
+        shell: pwsh
+        run: dotnet build src/windows/ControlloTelefono.csproj -c Release -o out
+      - name: Aggiungi scrcpy e adb
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R Genymobile/scrcpy --pattern "scrcpy-win64-*.zip" -D dl
+          Expand-Archive (Get-ChildItem dl\*.zip).FullName -DestinationPath dl\x
+          $d = Get-ChildItem dl\x -Directory | Select-Object -First 1
+          New-Item -ItemType Directory "Controllo Telefono\scrcpy" -Force | Out-Null
+          Copy-Item "$($d.FullName)\*" "Controllo Telefono\scrcpy" -Recurse
+          Copy-Item out\ControlloTelefono.exe, out\ControlloTelefono.exe.config, out\icona.ico "Controllo Telefono\"
+          Compress-Archive "Controllo Telefono" ControlloTelefono-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ControlloTelefono-Windows.zip
+
+  release:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: pacchetti
+          merge-multiple: true
       - name: Crea la Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: Controllo Telefono v${{ github.run_number }}
           body: |
-            App per Mac: controlla il telefono Android (Wi-Fi o cavo).
-            Scarica il DMG, trascina l'app in Applicazioni.
+            Controlla il telefono Android dal computer (Wi-Fi o cavo).
+            - Mac: scarica ControlloTelefono-Mac.dmg e trascina l'app in Applicazioni.
+            - Windows: scarica ControlloTelefono-Windows.zip, estrai e apri ControlloTelefono.exe (scrcpy e adb già inclusi).
             Copyright © Ignazio Paolicelli
-          files: |
-            ControlloTelefono.dmg
-            ControlloTelefono-mac.zip
+          files: pacchetti/*
